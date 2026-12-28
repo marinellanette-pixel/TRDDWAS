@@ -1,0 +1,336 @@
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+
+local Window = Rayfield:CreateWindow({
+	Name = "DayRestarter",
+	LoadingTitle = "DayRestarter",
+	LoadingSubtitle = "Restart Day v1.0",
+	ConfigurationSaving = {
+		Enabled = false,
+	},
+})
+
+local MainTab = Window:CreateTab("Main", 4483362458)
+
+local isRunning = false
+local repeatDelay = 0.5 -- Short pause between continuous cycles while enabled
+local noclipConnection = nil
+
+local spawnedFolder = Instance.new("Folder")
+spawnedFolder.Name = "DayRestarter_Generated"
+spawnedFolder.Parent = Workspace
+
+local mergedTeamFolder = Instance.new("Folder")
+mergedTeamFolder.Name = "DayRestarter_MergedTeams"
+mergedTeamFolder.Parent = Workspace
+
+local TEAM_MESH_NAMES = {
+	Team1 = true,
+	Team2 = true,
+	Team3 = true,
+}
+
+local function getAnchorRoot()
+	local character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+	return character:FindFirstChild("HumanoidRootPart") or character:FindFirstChildWhichIsA("BasePart")
+end
+
+local function setAllNoclip(enabled)
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("BasePart") then
+			obj.CanCollide = not enabled
+		end
+	end
+end
+
+local function startNoclipLoop()
+	if noclipConnection then
+		noclipConnection:Disconnect()
+	end
+	setAllNoclip(true)
+	noclipConnection = RunService.Stepped:Connect(function()
+		if not isRunning then
+			return
+		end
+		setAllNoclip(true)
+	end)
+end
+
+local function stopNoclipLoop()
+	if noclipConnection then
+		noclipConnection:Disconnect()
+		noclipConnection = nil
+	end
+	setAllNoclip(false)
+end
+
+local function isInsideNamedHit(obj)
+	local current = obj.Parent
+	while current and current ~= Workspace do
+		if current.Name == "Hit" then
+			return true
+		end
+		current = current.Parent
+	end
+	return false
+end
+
+local function hasTouchInterest(obj)
+	return obj:FindFirstChildWhichIsA("TouchTransmitter", true) ~= nil
+end
+
+local function isCodedPart(part)
+	if part:FindFirstChildWhichIsA("BaseScript", true) ~= nil then
+		return true
+	end
+
+	local current = part.Parent
+	while current and current ~= Workspace do
+		if LocalPlayer.Character and current == LocalPlayer.Character then
+			return false
+		end
+		if current:FindFirstChildWhichIsA("BaseScript", false) ~= nil then
+			return true
+		end
+		current = current.Parent
+	end
+
+	return false
+end
+
+local function collectPartsToGrab()
+	local parts = {}
+	local seen = {}
+
+	local function addPart(part)
+		if part:IsA("BasePart")
+			and not part:IsDescendantOf(spawnedFolder)
+			and not part:IsDescendantOf(mergedTeamFolder)
+			and not seen[part]
+		then
+			if LocalPlayer.Character and part:IsDescendantOf(LocalPlayer.Character) then
+				return
+			end
+			seen[part] = true
+			table.insert(parts, part)
+		end
+	end
+
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if not obj:IsDescendantOf(spawnedFolder) and not obj:IsDescendantOf(mergedTeamFolder) then
+			if obj:IsA("BasePart") then
+				if obj.Name == "Part"
+					or obj.Name == "Hit"
+					or isInsideNamedHit(obj)
+					or hasTouchInterest(obj)
+					or isCodedPart(obj)
+				then
+					addPart(obj)
+				end
+			elseif obj.Name == "Hit" or hasTouchInterest(obj) or obj:IsA("BaseScript") then
+				local rootContainer = obj:IsA("BaseScript") and obj.Parent or obj
+				if rootContainer and rootContainer ~= Workspace then
+					for _, child in ipairs(rootContainer:GetDescendants()) do
+						addPart(child)
+					end
+				end
+			end
+		end
+	end
+
+	return parts
+end
+
+local function collectTeamMergeObjects()
+	local teamObjects = {}
+	local seen = {}
+
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("MeshPart")
+			and TEAM_MESH_NAMES[obj.Name]
+			and not obj:IsDescendantOf(spawnedFolder)
+			and not obj:IsDescendantOf(mergedTeamFolder)
+		then
+			if not seen[obj] then
+				seen[obj] = true
+				table.insert(teamObjects, obj)
+			end
+			for _, child in ipairs(obj:GetDescendants()) do
+				if not seen[child] then
+					seen[child] = true
+					table.insert(teamObjects, child)
+				end
+			end
+		end
+	end
+
+	return teamObjects
+end
+
+local function mergeAndGrabTeams(teamObjects)
+	local root = getAnchorRoot()
+	if not root or #teamObjects == 0 then
+		return
+	end
+
+	local mergeCenter = root.CFrame * CFrame.new(0, 2, -6)
+	local movableParts = {}
+
+	for _, obj in ipairs(teamObjects) do
+		if obj and obj.Parent then
+			if obj:IsA("BasePart") then
+				obj.Anchored = false
+				obj.CanCollide = false
+				obj.Parent = mergedTeamFolder
+				table.insert(movableParts, obj)
+			elseif not obj:IsA("BaseScript") and not obj:IsA("TouchTransmitter") then
+				-- Move non-script/non-touch objects inside the team MeshParts into the merged folder
+				pcall(function()
+					obj.Parent = mergedTeamFolder
+				end)
+			end
+		end
+	end
+
+	for i, part in ipairs(movableParts) do
+		if part and part.Parent then
+			local angle = (i / math.max(#movableParts, 1)) * math.pi * 2
+			local radius = 2 + ((i % 3) * 1.2)
+			local offset = Vector3.new(math.cos(angle) * radius, (i % 3) * 1.2, math.sin(angle) * radius)
+			part.CFrame = mergeCenter + offset
+		end
+
+		if i % 60 == 0 then
+			task.wait()
+		end
+	end
+end
+
+local function collectTerrains()
+	local terrains = {}
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("Terrain") then
+			table.insert(terrains, obj)
+		end
+	end
+	if Workspace:FindFirstChildOfClass("Terrain") and not table.find(terrains, Workspace.Terrain) then
+		table.insert(terrains, Workspace.Terrain)
+	end
+	return terrains
+end
+
+local function grabPartsToPlayer(parts)
+	local root = getAnchorRoot()
+	if not root or #parts == 0 then
+		return
+	end
+
+	for i, part in ipairs(parts) do
+		if part and part.Parent then
+			part.Anchored = false
+			part.CanCollide = false
+
+			local angle = (i / #parts) * math.pi * 2
+			local radius = 4 + ((i % 4) * 1.5)
+			local targetPos = root.Position + Vector3.new(math.cos(angle) * radius, 2 + ((i % 3) * 1.5), math.sin(angle) * radius)
+			part.CFrame = CFrame.new(targetPos)
+		end
+
+		if i % 60 == 0 then
+			task.wait()
+		end
+	end
+end
+
+local function grabTerrainAroundPlayer(terrains)
+	local root = getAnchorRoot()
+	if not root or #terrains == 0 then
+		return
+	end
+
+	local sourceOrigin = root.Position + Vector3.new(0, -4, 24)
+	local grabCFrame = root.CFrame * CFrame.new(0, -1, -8)
+	local grabSize = Vector3.new(12, 8, 12)
+
+	for _, terrain in ipairs(terrains) do
+		pcall(function()
+			local region = Region3.new(sourceOrigin - Vector3.new(12, 8, 12), sourceOrigin + Vector3.new(12, 8, 12)):ExpandToGrid(4)
+			local materials, occupancies = terrain:ReadVoxels(region, 4)
+			terrain:WriteVoxels(region, 4, materials, occupancies)
+			terrain:FillBlock(grabCFrame, grabSize, Enum.Material.Grass)
+		end)
+	end
+end
+
+local function spawnFallingCubes(count)
+	local root = getAnchorRoot()
+	if not root then
+		return
+	end
+
+	local centerPos = root.Position
+	for i = 1, count do
+		local cube = Instance.new("Part")
+		cube.Name = "SkyCube"
+		cube.Size = Vector3.new(1.5, 1.5, 1.5)
+		cube.Material = Enum.Material.SmoothPlastic
+		cube.CanCollide = false
+		cube.Anchored = false
+
+		local offsetX = math.random(-80, 80)
+		local offsetZ = math.random(-80, 80)
+		local heightY = math.random(60, 160)
+
+		cube.Position = centerPos + Vector3.new(offsetX, heightY, offsetZ)
+		cube.Parent = spawnedFolder
+
+		if i % 90 == 0 then
+			task.wait()
+		end
+	end
+end
+
+local function clearSkyCubes()
+	for _, child in ipairs(spawnedFolder:GetChildren()) do
+		child:Destroy()
+	end
+end
+
+local function startContinuousLoop()
+	task.spawn(function()
+		while isRunning do
+			local parts = collectPartsToGrab()
+			local teamObjects = collectTeamMergeObjects()
+			local terrains = collectTerrains()
+
+			clearSkyCubes()
+			mergeAndGrabTeams(teamObjects)
+			grabPartsToPlayer(parts)
+			grabTerrainAroundPlayer(terrains)
+			spawnFallingCubes(1375)
+
+			task.wait(repeatDelay)
+		end
+	end)
+end
+
+MainTab:CreateToggle({
+	Name = "Restart Day v1.0",
+	CurrentValue = false,
+	Flag = "RestartDayToggle",
+	Callback = function(Value)
+		isRunning = Value
+		if Value then
+			startNoclipLoop()
+			startContinuousLoop()
+		else
+			stopNoclipLoop()
+			clearSkyCubes()
+		end
+	end,
+})
